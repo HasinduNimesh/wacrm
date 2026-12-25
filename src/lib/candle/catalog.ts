@@ -246,12 +246,12 @@ function formatLkr(amount: number): string {
 export function formatCandleOrderReply(order: CandleCreatedOrder): string {
   const lines = [
     order.paymentMethod === 'online'
-      ? 'Your Candle.lk order has been created! 🕯️'
-      : 'Your Candle.lk Cash on Delivery order is confirmed! 🕯️',
-    `Order #: ${order.orderNumber}`,
-    `Subtotal: ${formatLkr(order.subtotal)}`,
-    `Delivery: ${order.shipping === 0 ? 'Free' : formatLkr(order.shipping)}`,
-    `Total: ${formatLkr(order.total)}`,
+      ? '*Your Candle.lk order has been created!* 🕯️'
+      : '*Your Candle.lk Cash on Delivery order is confirmed!* 🕯️',
+    `*Order #:* ${order.orderNumber}`,
+    `*Subtotal:* ${formatLkr(order.subtotal)}`,
+    `*Delivery:* ${order.shipping === 0 ? 'Free' : formatLkr(order.shipping)}`,
+    `*Total:* ${formatLkr(order.total)}`,
   ]
 
   if (order.paymentMethod === 'online' && order.paymentUrl) {

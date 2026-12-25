@@ -63,11 +63,27 @@ export async function generateReply(args: GenerateArgs): Promise<GenerateResult>
  * text. `usage` is passed straight through (null when the provider
  * didn't report it).
  */
+/**
+ * Convert standard Markdown into WhatsApp-native formatting:
+ * - `**bold**` or `__bold__` → `*bold*`
+ * - `[label](https://...)` → `label: https://...`
+ * - leading `# ` headings → `*heading*`
+ */
+export function normalizeWhatsAppFormatting(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1: $2')
+    .replace(/\*\*([^\n*]+?)\*\*/g, '*$1*')
+    .replace(/__([^\n_]+?)__/g, '*$1*')
+    .replace(/^#{1,6}\s+(.+)$/gm, '*$1*')
+    .trim()
+}
+
 export function parseGeneration(
   raw: string,
   usage: AiUsage | null = null,
 ): GenerateResult {
   const handoff = raw.includes(HANDOFF_SENTINEL)
-  const text = raw.split(HANDOFF_SENTINEL).join('').trim()
+  const stripped = raw.split(HANDOFF_SENTINEL).join('').trim()
+  const text = normalizeWhatsAppFormatting(stripped)
   return { text, handoff, usage }
 }
