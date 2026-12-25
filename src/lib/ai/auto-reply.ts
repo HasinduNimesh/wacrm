@@ -4,9 +4,10 @@ import { buildConversationContext } from './context'
 import { retrieveKnowledge } from './knowledge'
 import {
   createCandleOrder,
+  extractMentionedProductImages,
   formatCandleOrderReply,
   parseCandleOrderAction,
-  retrieveCatalogForQuery,
+  retrieveCatalogWithMedia,
   retrieveRecentOrdersForPhone,
 } from '@/lib/candle/catalog'
 import { generateReply } from './generate'
@@ -15,6 +16,7 @@ import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import {
+  engineSendMedia,
   engineSendText,
   loadAccountMetaCredentials,
 } from '@/lib/flows/meta-send'
@@ -145,9 +147,9 @@ export async function dispatchInboundToAiReply(
       .eq('account_id', accountId)
       .maybeSingle()
 
-    const [knowledge, catalog, orders] = await Promise.all([
+    const [knowledge, catalogResult, orders] = await Promise.all([
       retrieveKnowledge(db, accountId, config, latest),
-      retrieveCatalogForQuery(recentCatalogQuery || latest),
+      retrieveCatalogWithMedia(recentCatalogQuery || latest),
       retrieveRecentOrdersForPhone(contactRow?.phone),
     ])
 
@@ -155,7 +157,7 @@ export async function dispatchInboundToAiReply(
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
       knowledge,
-      catalog,
+      catalog: catalogResult.lines,
       orders,
     })
 
@@ -261,6 +263,28 @@ export async function dispatchInboundToAiReply(
 
     if (!outboundText) return
 
+    const productImages = orderAction
+      ? []
+      : extractMentionedProductImages(outboundText, catalogResult.products, 3)
+
+    if (productImages.length === 1 && outboundText.length <= 950) {
+      try {
+        await engineSendMedia({
+          accountId,
+          userId: configOwnerUserId,
+          conversationId,
+          contactId,
+          kind: 'image',
+          link: productImages[0].imageUrl,
+          caption: outboundText,
+          aiGenerated: true,
+        })
+        return
+      } catch (mediaErr) {
+        console.warn('[ai auto-reply] product image send failed, falling back to text:', mediaErr)
+      }
+    }
+
     await engineSendText({
       accountId,
       userId: configOwnerUserId,
@@ -269,6 +293,25 @@ export async function dispatchInboundToAiReply(
       text: outboundText,
       aiGenerated: true,
     })
+
+    if (productImages.length >= 2) {
+      for (const card of productImages.slice(0, 3)) {
+        try {
+          await engineSendMedia({
+            accountId,
+            userId: configOwnerUserId,
+            conversationId,
+            contactId,
+            kind: 'image',
+            link: card.imageUrl,
+            caption: card.caption,
+            aiGenerated: true,
+          })
+        } catch (mediaErr) {
+          console.warn('[ai auto-reply] extra product image send failed:', mediaErr)
+        }
+      }
+    }
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
   }

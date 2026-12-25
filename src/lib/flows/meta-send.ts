@@ -149,6 +149,7 @@ interface SendMediaEngineArgs {
   caption?: string
   /** Document-only; ignored by Meta for image/video. */
   filename?: string
+  aiGenerated?: boolean
 }
 
 /**
@@ -184,8 +185,10 @@ export async function engineSendMedia(
         row: {
           content_type: args.kind,
           content_text: args.caption ?? null,
+          media_url: args.link,
           message_id: waMessageId,
           status: 'sent',
+          ai_generated: args.aiGenerated ?? false,
         },
         lastMessageText: preview,
       }

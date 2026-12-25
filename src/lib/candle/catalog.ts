@@ -345,11 +345,11 @@ export async function retrieveRecentOrdersForPhone(
   }
 }
 
-export async function retrieveCatalogForQuery(
+export async function retrieveCatalogWithMedia(
   queryText: string,
-): Promise<string[]> {
+): Promise<{ lines: string[]; products: CandleCatalogProduct[] }> {
   const config = catalogConfig()
-  if (!config) return []
+  if (!config) return { lines: [], products: [] }
 
   const search = sanitizeCatalogSearch(queryText)
   const params = new URLSearchParams({ limit: String(MAX_PRODUCTS) })
@@ -370,18 +370,107 @@ export async function retrieveCatalogForQuery(
     })
     if (!response.ok) {
       console.warn('[candle catalog] lookup failed:', response.status)
-      return []
+      return { lines: [], products: [] }
     }
     const body = (await response.json()) as { products?: CandleCatalogProduct[] }
-    if (!Array.isArray(body.products)) return []
-    return formatCatalogForPrompt(body.products)
+    if (!Array.isArray(body.products)) return { lines: [], products: [] }
+    const products = body.products.slice(0, MAX_PRODUCTS)
+    return {
+      lines: formatCatalogForPrompt(products),
+      products,
+    }
   } catch (err) {
     console.warn(
       '[candle catalog] lookup error:',
       err instanceof Error ? err.message : err,
     )
-    return []
+    return { lines: [], products: [] }
   } finally {
     clearTimeout(timer)
   }
+}
+
+export async function retrieveCatalogForQuery(
+  queryText: string,
+): Promise<string[]> {
+  const { lines } = await retrieveCatalogWithMedia(queryText)
+  return lines
+}
+
+const ALLOWED_IMAGE_HOSTS = new Set([
+  'www.candle.lk',
+  'candle.lk',
+  'candle-cdn-worker.candle-lk.workers.dev',
+])
+
+/**
+ * Convert a Candle.lk product image URL into a WhatsApp-compatible JPEG/PNG URL.
+ * Meta's WhatsApp Cloud API image messages require JPEG or PNG (not WebP), so
+ * `.webp` photos are routed through Candle.lk's Next.js image optimizer which
+ * serves `image/jpeg` when `Accept` does not request WebP.
+ */
+export function whatsappSafeImageUrl(rawImage: string | null): string | null {
+  if (!rawImage) return null
+  try {
+    const url = new URL(rawImage)
+    if (url.protocol !== 'https:' || !ALLOWED_IMAGE_HOSTS.has(url.hostname)) {
+      return null
+    }
+    const lowerPath = url.pathname.toLowerCase()
+    if (lowerPath.endsWith('.jpg') || lowerPath.endsWith('.jpeg') || lowerPath.endsWith('.png')) {
+      return url.toString()
+    }
+    if (lowerPath.endsWith('.webp')) {
+      return `https://www.candle.lk/_next/image?url=${encodeURIComponent(url.toString())}&w=828&q=75`
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export type CandleProductImageCard = {
+  slug: string
+  name: string
+  imageUrl: string
+  caption: string
+}
+
+/**
+ * Extract up to `maxImages` product photo cards for Candle.lk products
+ * explicitly recommended in `replyText` (matched by `/product/<slug>` URL).
+ */
+export function extractMentionedProductImages(
+  replyText: string,
+  products: CandleCatalogProduct[],
+  maxImages = 3,
+): CandleProductImageCard[] {
+  if (!replyText || products.length === 0) return []
+  const bySlug = new Map<string, CandleCatalogProduct>()
+  for (const p of products) {
+    bySlug.set(p.slug.toLowerCase(), p)
+  }
+
+  const cards: CandleProductImageCard[] = []
+  const seen = new Set<string>()
+  const slugRe = /\/product\/([a-z0-9-]+)/gi
+  let match: RegExpExecArray | null
+  while ((match = slugRe.exec(replyText)) !== null) {
+    const slug = match[1].toLowerCase()
+    if (seen.has(slug)) continue
+    const product = bySlug.get(slug)
+    if (!product) continue
+    const imageUrl = whatsappSafeImageUrl(product.image)
+    if (!imageUrl) continue
+    seen.add(slug)
+    const pricePart = product.fromPrice != null ? ` — from ${formatLkr(product.fromPrice)}` : ''
+    cards.push({
+      slug,
+      name: product.name,
+      imageUrl,
+      caption: `*${product.name}*${pricePart}\n${product.url}`,
+    })
+    if (cards.length >= maxImages) break
+  }
+  return cards
 }
