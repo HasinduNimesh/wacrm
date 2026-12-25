@@ -3,7 +3,7 @@ import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { loadAiConfig } from '@/lib/ai/config'
 import { retrieveKnowledge } from '@/lib/ai/knowledge'
-import { retrieveCatalogForQuery } from '@/lib/candle/catalog'
+import { parseCandleOrderAction, retrieveCatalogForQuery } from '@/lib/candle/catalog'
 import { generateReply } from '@/lib/ai/generate'
 import { buildSystemPrompt } from '@/lib/ai/defaults'
 import { latestUserMessage } from '@/lib/ai/query'
@@ -77,13 +77,18 @@ export async function POST(request: Request) {
     }
 
     const latest = latestUserMessage(messages)
+    const recentCatalogQuery = messages
+      .filter((m) => m.role === 'user')
+      .slice(-3)
+      .map((m) => m.content)
+      .join(' ')
     const knowledge = await retrieveKnowledge(
       supabase,
       accountId,
       config,
       latest,
     )
-    const catalog = await retrieveCatalogForQuery(latest)
+    const catalog = await retrieveCatalogForQuery(recentCatalogQuery || latest)
     const systemPrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
@@ -92,7 +97,16 @@ export async function POST(request: Request) {
     })
 
     const { text, handoff } = await generateReply({ config, systemPrompt, messages })
-    return NextResponse.json({ reply: text, handoff })
+    const { cleanText, orderAction } = parseCandleOrderAction(text)
+    const reply = orderAction
+      ? [
+          cleanText,
+          `[Order ready to submit on WhatsApp: ${orderAction.items.length} item(s), ${orderAction.paymentMethod === 'online' ? 'Card / PayHere payment link' : 'Cash on Delivery'} to ${orderAction.city || 'Pickup'}]`,
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+      : cleanText
+    return NextResponse.json({ reply, handoff })
   } catch (err) {
     if (err instanceof AiError) {
       return NextResponse.json(

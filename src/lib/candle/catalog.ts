@@ -64,7 +64,7 @@ export function formatCatalogForPrompt(products: CandleCatalogProduct[]): string
           variant.compareAtPrice && variant.compareAtPrice > variant.price
             ? ` (was ${formatPrice(variant.compareAtPrice)})`
             : ''
-        return `${label} ${formatPrice(variant.price)}${was}, ${stock}`
+        return `${label} ${formatPrice(variant.price)}${was}, ${stock} [variantId:${variant.id}]`
       })
       .join('; ')
     const stock = product.inStock ? 'in stock' : 'sold out'
@@ -72,6 +72,203 @@ export function formatCatalogForPrompt(products: CandleCatalogProduct[]): string
       product.fromPrice != null ? ` from ${formatPrice(product.fromPrice)}` : ''
     return `${product.name}${from} — ${stock}. ${variants}. ${product.url}`
   })
+}
+
+export type CandleOrderItemInput = {
+  variantId: string
+  quantity: number
+}
+
+export type CandleOrderAction = {
+  items: CandleOrderItemInput[]
+  firstName: string
+  lastName?: string
+  phone?: string
+  email?: string
+  street: string
+  city: string
+  postalCode?: string
+  paymentMethod: 'cod' | 'online'
+  deliveryMethod?: 'STANDARD' | 'ROUTE' | 'PICKUP'
+  deliveryArea?: string
+  deliveryNote?: string
+}
+
+export type CandleCreatedOrder = {
+  orderNumber: string
+  orderId: string
+  currency: string
+  subtotal: number
+  shipping: number
+  total: number
+  paymentMethod: 'cod' | 'online'
+  paymentUrl: string | null
+  confirmationUrl: string
+}
+
+const CREATE_ORDER_RE = /\[\[CREATE_ORDER:(\{[\s\S]*?\})\]\]/
+
+/**
+ * Extract an optional `[[CREATE_ORDER:{...}]]` directive from the AI reply
+ * and strip it from the customer-facing text.
+ */
+export function parseCandleOrderAction(raw: string): {
+  cleanText: string
+  orderAction: CandleOrderAction | null
+} {
+  const match = CREATE_ORDER_RE.exec(raw)
+  if (!match) return { cleanText: raw.trim(), orderAction: null }
+
+  const cleanText = raw.replace(CREATE_ORDER_RE, '').trim()
+  try {
+    const parsed = JSON.parse(match[1]) as Record<string, unknown>
+    const rawItems = Array.isArray(parsed.items) ? parsed.items : []
+    const items: CandleOrderItemInput[] = rawItems
+      .filter(
+        (it): it is { variantId: string; quantity: number } =>
+          !!it &&
+          typeof it === 'object' &&
+          typeof (it as Record<string, unknown>).variantId === 'string' &&
+          (it as Record<string, unknown>).variantId !== '' &&
+          Number.isInteger(Number((it as Record<string, unknown>).quantity)) &&
+          Number((it as Record<string, unknown>).quantity) >= 1,
+      )
+      .map((it) => ({
+        variantId: String(it.variantId).trim(),
+        quantity: Math.min(50, Math.floor(Number(it.quantity))),
+      }))
+
+    if (items.length === 0) return { cleanText, orderAction: null }
+
+    const paymentRaw = String(parsed.paymentMethod || 'cod').toLowerCase()
+    const paymentMethod: 'cod' | 'online' =
+      paymentRaw === 'online' || paymentRaw === 'card' ? 'online' : 'cod'
+    const deliveryRaw = String(parsed.deliveryMethod || 'STANDARD').toUpperCase()
+    const deliveryMethod: 'STANDARD' | 'ROUTE' | 'PICKUP' =
+      deliveryRaw === 'PICKUP' || deliveryRaw === 'ROUTE' ? deliveryRaw : 'STANDARD'
+
+    return {
+      cleanText,
+      orderAction: {
+        items,
+        firstName: typeof parsed.firstName === 'string' ? parsed.firstName.trim() : '',
+        lastName: typeof parsed.lastName === 'string' ? parsed.lastName.trim() : undefined,
+        phone: typeof parsed.phone === 'string' ? parsed.phone.trim() : undefined,
+        email: typeof parsed.email === 'string' ? parsed.email.trim() : undefined,
+        street: typeof parsed.street === 'string' ? parsed.street.trim() : '',
+        city: typeof parsed.city === 'string' ? parsed.city.trim() : '',
+        postalCode: typeof parsed.postalCode === 'string' ? parsed.postalCode.trim() : undefined,
+        paymentMethod,
+        deliveryMethod,
+        deliveryArea: typeof parsed.deliveryArea === 'string' ? parsed.deliveryArea.trim() : undefined,
+        deliveryNote: typeof parsed.deliveryNote === 'string' ? parsed.deliveryNote.trim() : undefined,
+      },
+    }
+  } catch (err) {
+    console.warn('[candle order] failed to parse CREATE_ORDER JSON:', err)
+    return { cleanText, orderAction: null }
+  }
+}
+
+export async function createCandleOrder(args: {
+  action: CandleOrderAction
+  fallbackPhone?: string | null
+  fallbackName?: string | null
+  fallbackEmail?: string | null
+  idempotencyKey?: string
+}): Promise<{ ok: true; order: CandleCreatedOrder } | { ok: false; error: string }> {
+  const config = catalogConfig()
+  if (!config) return { ok: false, error: 'Order API is not configured.' }
+
+  const { action, fallbackPhone, fallbackName, fallbackEmail, idempotencyKey } = args
+  const firstName = action.firstName || (fallbackName || '').trim() || 'Customer'
+  const phone = action.phone || (fallbackPhone || '').trim()
+  const email = action.email || (fallbackEmail || '').trim() || undefined
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15_000)
+
+  try {
+    const response = await fetch(`${config.baseUrl}/api/internal/orders`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.secret}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        items: action.items,
+        customer: {
+          firstName,
+          lastName: action.lastName,
+          phone,
+          email,
+          street: action.street,
+          city: action.city,
+          postalCode: action.postalCode,
+        },
+        paymentMethod: action.paymentMethod,
+        deliveryMethod: action.deliveryMethod || 'STANDARD',
+        deliveryArea: action.deliveryArea,
+        deliveryNote: action.deliveryNote,
+        idempotencyKey,
+      }),
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+
+    const body = (await response.json().catch(() => null)) as
+      | (CandleCreatedOrder & { success?: boolean; error?: string })
+      | null
+
+    if (!response.ok || !body?.success || !body.orderNumber) {
+      return {
+        ok: false,
+        error: body?.error || `Order request failed (${response.status})`,
+      }
+    }
+
+    return { ok: true, order: body }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error placing order',
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function formatLkr(amount: number): string {
+  return `LKR ${Math.round(amount).toLocaleString('en-US')}`
+}
+
+export function formatCandleOrderReply(order: CandleCreatedOrder): string {
+  const lines = [
+    order.paymentMethod === 'online'
+      ? 'Your Candle.lk order has been created! 🕯️'
+      : 'Your Candle.lk Cash on Delivery order is confirmed! 🕯️',
+    `Order #: ${order.orderNumber}`,
+    `Subtotal: ${formatLkr(order.subtotal)}`,
+    `Delivery: ${order.shipping === 0 ? 'Free' : formatLkr(order.shipping)}`,
+    `Total: ${formatLkr(order.total)}`,
+  ]
+
+  if (order.paymentMethod === 'online' && order.paymentUrl) {
+    lines.push(
+      '',
+      'Please complete your card payment securely using this link:',
+      order.paymentUrl,
+    )
+  } else {
+    lines.push(
+      '',
+      'Order details:',
+      order.confirmationUrl,
+    )
+  }
+
+  return lines.join('\n')
 }
 
 export async function retrieveCatalogForQuery(

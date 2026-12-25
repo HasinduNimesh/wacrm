@@ -2,7 +2,12 @@ import { supabaseAdmin } from './admin-client'
 import { loadAiConfig } from './config'
 import { buildConversationContext } from './context'
 import { retrieveKnowledge } from './knowledge'
-import { retrieveCatalogForQuery } from '@/lib/candle/catalog'
+import {
+  createCandleOrder,
+  formatCandleOrderReply,
+  parseCandleOrderAction,
+  retrieveCatalogForQuery,
+} from '@/lib/candle/catalog'
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
@@ -125,13 +130,18 @@ export async function dispatchInboundToAiReply(
 
     // Ground the reply in the account's knowledge base (best-effort).
     const latest = latestUserMessage(messages)
+    const recentCatalogQuery = messages
+      .filter((m) => m.role === 'user')
+      .slice(-3)
+      .map((m) => m.content)
+      .join(' ')
     const knowledge = await retrieveKnowledge(
       db,
       accountId,
       config,
       latest,
     )
-    const catalog = await retrieveCatalogForQuery(latest)
+    const catalog = await retrieveCatalogForQuery(recentCatalogQuery || latest)
 
     const systemPrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
@@ -217,12 +227,44 @@ export async function dispatchInboundToAiReply(
     }
     if (claimed !== true) return
 
+    let outboundText = text
+    const { cleanText, orderAction } = parseCandleOrderAction(text)
+    if (orderAction) {
+      const { data: contactRow } = await db
+        .from('contacts')
+        .select('phone, name, email')
+        .eq('id', contactId)
+        .eq('account_id', accountId)
+        .maybeSingle()
+
+      const safeKey = inboundMessageId
+        ? `wacrm-${inboundMessageId.replace(/[^a-zA-Z0-9-]/g, '').slice(-48)}`
+        : undefined
+      const idempotencyKey = safeKey && safeKey.length >= 16 ? safeKey : undefined
+
+      const orderResult = await createCandleOrder({
+        action: orderAction,
+        fallbackPhone: contactRow?.phone,
+        fallbackName: contactRow?.name,
+        fallbackEmail: contactRow?.email,
+        idempotencyKey,
+      })
+
+      outboundText = orderResult.ok
+        ? formatCandleOrderReply(orderResult.order)
+        : `Sorry, I couldn't place your order right now: ${orderResult.error}. Please let me know how you'd like to adjust it!`
+    } else {
+      outboundText = cleanText
+    }
+
+    if (!outboundText) return
+
     await engineSendText({
       accountId,
       userId: configOwnerUserId,
       conversationId,
       contactId,
-      text,
+      text: outboundText,
       aiGenerated: true,
     })
   } catch (err) {
