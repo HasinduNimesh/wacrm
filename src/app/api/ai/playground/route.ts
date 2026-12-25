@@ -3,7 +3,11 @@ import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { loadAiConfig } from '@/lib/ai/config'
 import { retrieveKnowledge } from '@/lib/ai/knowledge'
-import { parseCandleOrderAction, retrieveCatalogForQuery } from '@/lib/candle/catalog'
+import {
+  parseCandleCancelAction,
+  parseCandleOrderAction,
+  retrieveCatalogForQuery,
+} from '@/lib/candle/catalog'
 import { generateReply } from '@/lib/ai/generate'
 import { buildSystemPrompt } from '@/lib/ai/defaults'
 import { latestUserMessage } from '@/lib/ai/query'
@@ -97,7 +101,8 @@ export async function POST(request: Request) {
     })
 
     const { text, handoff } = await generateReply({ config, systemPrompt, messages })
-    const { cleanText, orderAction } = parseCandleOrderAction(text)
+    const { cleanText: afterOrderStrip, orderAction } = parseCandleOrderAction(text)
+    const { cleanText, cancelAction } = parseCandleCancelAction(afterOrderStrip)
     const reply = orderAction
       ? [
           cleanText,
@@ -105,7 +110,14 @@ export async function POST(request: Request) {
         ]
           .filter(Boolean)
           .join('\n\n')
-      : cleanText
+      : cancelAction
+        ? [
+            cleanText,
+            `[Order cancellation ready on WhatsApp: ${cancelAction.orderNumber} (verified by customer's WhatsApp phone)]`,
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+        : cleanText
     return NextResponse.json({ reply, handoff })
   } catch (err) {
     if (err instanceof AiError) {

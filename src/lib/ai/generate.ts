@@ -72,6 +72,7 @@ export async function generateReply(args: GenerateArgs): Promise<GenerateResult>
 export function normalizeWhatsAppFormatting(text: string): string {
   return text
     .replace(/\[variantId:[^\]]+\]/gi, '')
+    .replace(/\[cancellable:[^\]]+\]/gi, '')
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1: $2')
     .replace(/\*\*([^\n*]+?)\*\*/g, '*$1*')
     .replace(/__([^\n_]+?)__/g, '*$1*')

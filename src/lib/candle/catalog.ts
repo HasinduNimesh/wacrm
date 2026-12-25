@@ -333,7 +333,14 @@ export async function retrieveRecentOrdersForPhone(
           ? `Card/PayHere (${order.paymentStatus})`
           : `Cash on Delivery (${order.paymentStatus})`
       const payLink = order.paymentUrl ? ` PayHere link: ${order.paymentUrl}` : ''
-      return `Order ${order.orderNumber} (${dateStr}) — ${itemsSummary || 'Candle.lk items'}, Total ${formatLkr(order.total)}, Payment: ${payLabel}, Order status: ${order.status}, Fulfillment: ${order.fulfillmentStatus}.${payLink}`
+      const cancellable =
+        order.status === 'pending' &&
+        order.paymentMethod === 'cod' &&
+        order.paymentStatus === 'pending' &&
+        order.fulfillmentStatus === 'unfulfilled'
+          ? ' [cancellable:yes]'
+          : ' [cancellable:no]'
+      return `Order ${order.orderNumber} (${dateStr}) — ${itemsSummary || 'Candle.lk items'}, Total ${formatLkr(order.total)}, Payment: ${payLabel}, Order status: ${order.status}, Fulfillment: ${order.fulfillmentStatus}.${cancellable}${payLink}`
     })
   } catch (err) {
     console.warn(
@@ -344,6 +351,122 @@ export async function retrieveRecentOrdersForPhone(
   } finally {
     clearTimeout(timer)
   }
+}
+
+export type CandleCancelAction = {
+  orderNumber: string
+  reason?: 'mistake' | 'wrong_items' | 'changed_mind' | 'other'
+}
+
+const CANCEL_ORDER_RE = /\[\[CANCEL_ORDER:(\{[\s\S]*?\})\]\]/
+const VALID_CANCEL_REASONS = new Set(['mistake', 'wrong_items', 'changed_mind', 'other'])
+
+/**
+ * Extract an optional `[[CANCEL_ORDER:{"orderNumber":"ORD-...","reason":"..."}]]`
+ * directive from the AI reply and strip it from customer-facing text.
+ */
+export function parseCandleCancelAction(raw: string): {
+  cleanText: string
+  cancelAction: CandleCancelAction | null
+} {
+  const match = CANCEL_ORDER_RE.exec(raw)
+  if (!match) return { cleanText: raw.trim(), cancelAction: null }
+
+  const cleanText = raw.replace(CANCEL_ORDER_RE, '').trim()
+  try {
+    const parsed = JSON.parse(match[1]) as Record<string, unknown>
+    const orderNumber =
+      typeof parsed.orderNumber === 'string' ? parsed.orderNumber.trim() : ''
+    if (!orderNumber || orderNumber.length > 80) {
+      return { cleanText, cancelAction: null }
+    }
+    const rawReason = typeof parsed.reason === 'string' ? parsed.reason.trim().toLowerCase() : ''
+    const reason = VALID_CANCEL_REASONS.has(rawReason)
+      ? (rawReason as CandleCancelAction['reason'])
+      : undefined
+    return {
+      cleanText,
+      cancelAction: { orderNumber, reason },
+    }
+  } catch (err) {
+    console.warn('[candle order] failed to parse CANCEL_ORDER JSON:', err)
+    return { cleanText, cancelAction: null }
+  }
+}
+
+/**
+ * Cancel a customer's own pending COD order via Candle.lk's private API.
+ * `verifiedPhone` MUST come from the database `contacts.phone` row (never chat text).
+ */
+export async function cancelCandleOrder(args: {
+  action: CandleCancelAction
+  verifiedPhone: string | null | undefined
+}): Promise<{ ok: true; orderNumber: string; alreadyCancelled?: boolean } | { ok: false; error: string }> {
+  const config = catalogConfig()
+  if (!config) return { ok: false, error: 'Order cancellation API is not configured.' }
+  const digits = (args.verifiedPhone || '').replace(/\D/g, '')
+  if (digits.length < 9) {
+    return { ok: false, error: 'We could not verify your phone number for this order.' }
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 12_000)
+
+  try {
+    const response = await fetch(`${config.baseUrl}/api/internal/orders/cancel`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.secret}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        orderNumber: args.action.orderNumber,
+        phone: digits,
+        reason: args.action.reason,
+      }),
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+
+    const body = (await response.json().catch(() => null)) as
+      | { success?: boolean; alreadyCancelled?: boolean; orderNumber?: string; error?: string }
+      | null
+
+    if (!response.ok || !body?.success) {
+      return {
+        ok: false,
+        error: body?.error || `Could not cancel this order (${response.status})`,
+      }
+    }
+
+    return {
+      ok: true,
+      orderNumber: body.orderNumber || args.action.orderNumber,
+      alreadyCancelled: body.alreadyCancelled,
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error cancelling order',
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export function formatCandleCancelReply(result: {
+  orderNumber: string
+  alreadyCancelled?: boolean
+}): string {
+  if (result.alreadyCancelled) {
+    return `Order *${result.orderNumber}* is already cancelled. Let me know if you'd like to place a new order! 🕯️`
+  }
+  return [
+    '*Your Candle.lk order has been cancelled.* 🕯️',
+    `*Order #:* ${result.orderNumber}`,
+    'Nothing was charged, and the items have been returned to stock. Let me know anytime if you’d like to order again!',
+  ].join('\n')
 }
 
 export async function retrieveCatalogWithMedia(

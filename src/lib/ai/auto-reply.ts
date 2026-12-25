@@ -3,9 +3,12 @@ import { loadAiConfig } from './config'
 import { buildConversationContext } from './context'
 import { retrieveKnowledge } from './knowledge'
 import {
+  cancelCandleOrder,
   createCandleOrder,
   extractMentionedProductImages,
+  formatCandleCancelReply,
   formatCandleOrderReply,
+  parseCandleCancelAction,
   parseCandleOrderAction,
   retrieveCatalogWithMedia,
   retrieveRecentOrdersForPhone,
@@ -239,7 +242,8 @@ export async function dispatchInboundToAiReply(
     if (claimed !== true) return
 
     let outboundText = text
-    const { cleanText, orderAction } = parseCandleOrderAction(text)
+    const { cleanText: afterOrderStrip, orderAction } = parseCandleOrderAction(text)
+    const { cleanText, cancelAction } = parseCandleCancelAction(afterOrderStrip)
     if (orderAction) {
       const safeKey = inboundMessageId
         ? `wacrm-${inboundMessageId.replace(/[^a-zA-Z0-9-]/g, '').slice(-48)}`
@@ -257,13 +261,21 @@ export async function dispatchInboundToAiReply(
       outboundText = orderResult.ok
         ? formatCandleOrderReply(orderResult.order)
         : `Sorry, I couldn't place your order right now: ${orderResult.error}. Please let me know how you'd like to adjust it!`
+    } else if (cancelAction) {
+      const cancelResult = await cancelCandleOrder({
+        action: cancelAction,
+        verifiedPhone: contactRow?.phone,
+      })
+      outboundText = cancelResult.ok
+        ? formatCandleCancelReply(cancelResult)
+        : cancelResult.error
     } else {
       outboundText = cleanText
     }
 
     if (!outboundText) return
 
-    const productImages = orderAction
+    const productImages = orderAction || cancelAction
       ? []
       : extractMentionedProductImages(outboundText, catalogResult.products, 3)
 
