@@ -51,7 +51,7 @@ export function sanitizeCatalogSearch(raw: string): string {
 }
 
 function formatPrice(amount: number): string {
-  return `Rs ${Math.round(amount)}`
+  return `LKR ${Math.round(amount)}`
 }
 
 export function formatCatalogForPrompt(products: CandleCatalogProduct[]): string[] {

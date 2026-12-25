@@ -43,8 +43,8 @@ describe('formatCatalogForPrompt', () => {
         ],
       },
     ])
-    expect(lines[0]).toContain('Vanilla from Rs 2500')
-    expect(lines[0]).toContain('100g Rs 2500 (was Rs 3000), 4 in stock')
+    expect(lines[0]).toContain('Vanilla from LKR 2500')
+    expect(lines[0]).toContain('100g LKR 2500 (was LKR 3000), 4 in stock')
     expect(lines[0]).toContain('https://www.candle.lk/product/vanilla')
     expect(lines[0]).not.toContain('cost')
   })
@@ -99,6 +99,6 @@ describe('retrieveCatalogForQuery', () => {
     expect(init.headers).toMatchObject({
       Authorization: `Bearer ${'a'.repeat(32)}`,
     })
-    expect(lines[0]).toContain('Vanilla from Rs 2500')
+    expect(lines[0]).toContain('Vanilla from LKR 2500')
   })
 })

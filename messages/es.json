@@ -2523,7 +2523,8 @@
     "NGN": "Naira nigeriana",
     "SGD": "Dólar de Singapur",
     "MXN": "Peso mexicano",
-    "COP": "Peso colombiano"
+    "COP": "Peso colombiano",
+    "LKR": "Rupia de Sri Lanka"
   },
   "TemplateStatus": {
     "DRAFT": "Borrador",
