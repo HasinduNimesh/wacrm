@@ -7,6 +7,7 @@ import {
   formatCandleOrderReply,
   parseCandleOrderAction,
   retrieveCatalogForQuery,
+  retrieveRecentOrdersForPhone,
 } from '@/lib/candle/catalog'
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
@@ -128,26 +129,34 @@ export async function dispatchInboundToAiReply(
       await showTypingIndicator(db, accountId, inboundMessageId)
     }
 
-    // Ground the reply in the account's knowledge base (best-effort).
+    // Ground the reply in the account's knowledge base, live catalog, and
+    // this verified WhatsApp contact's own recent Candle.lk orders.
     const latest = latestUserMessage(messages)
     const recentCatalogQuery = messages
       .filter((m) => m.role === 'user')
       .slice(-3)
       .map((m) => m.content)
       .join(' ')
-    const knowledge = await retrieveKnowledge(
-      db,
-      accountId,
-      config,
-      latest,
-    )
-    const catalog = await retrieveCatalogForQuery(recentCatalogQuery || latest)
+
+    const { data: contactRow } = await db
+      .from('contacts')
+      .select('phone, name, email')
+      .eq('id', contactId)
+      .eq('account_id', accountId)
+      .maybeSingle()
+
+    const [knowledge, catalog, orders] = await Promise.all([
+      retrieveKnowledge(db, accountId, config, latest),
+      retrieveCatalogForQuery(recentCatalogQuery || latest),
+      retrieveRecentOrdersForPhone(contactRow?.phone),
+    ])
 
     const systemPrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
       knowledge,
       catalog,
+      orders,
     })
 
     const { text, handoff, usage } = await generateReply({
@@ -230,13 +239,6 @@ export async function dispatchInboundToAiReply(
     let outboundText = text
     const { cleanText, orderAction } = parseCandleOrderAction(text)
     if (orderAction) {
-      const { data: contactRow } = await db
-        .from('contacts')
-        .select('phone, name, email')
-        .eq('id', contactId)
-        .eq('account_id', accountId)
-        .maybeSingle()
-
       const safeKey = inboundMessageId
         ? `wacrm-${inboundMessageId.replace(/[^a-zA-Z0-9-]/g, '').slice(-48)}`
         : undefined

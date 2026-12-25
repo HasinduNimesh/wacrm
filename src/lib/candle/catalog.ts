@@ -271,6 +271,80 @@ export function formatCandleOrderReply(order: CandleCreatedOrder): string {
   return lines.join('\n')
 }
 
+export type CandleOrderStatusItem = {
+  productName: string
+  variantName: string
+  quantity: number
+}
+
+export type CandleOrderStatus = {
+  orderNumber: string
+  status: string
+  paymentStatus: string
+  paymentMethod: 'cod' | 'online'
+  fulfillmentStatus: string
+  currency: string
+  total: number
+  createdAt: string | null
+  items: CandleOrderStatusItem[]
+  paymentUrl: string | null
+}
+
+/**
+ * Fetch recent Candle.lk orders strictly scoped to the verified WhatsApp
+ * contact phone number (NEVER pass user-typed phone numbers here).
+ */
+export async function retrieveRecentOrdersForPhone(
+  verifiedPhone: string | null | undefined,
+): Promise<string[]> {
+  const config = catalogConfig()
+  if (!config || !verifiedPhone) return []
+  const digits = verifiedPhone.replace(/\D/g, '')
+  if (digits.length < 9) return []
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+
+  try {
+    const params = new URLSearchParams({ phone: digits })
+    const response = await fetch(`${config.baseUrl}/api/internal/orders?${params}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${config.secret}`,
+        Accept: 'application/json',
+      },
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+    if (!response.ok) return []
+    const body = (await response.json().catch(() => null)) as
+      | { orders?: CandleOrderStatus[] }
+      | null
+    if (!Array.isArray(body?.orders) || body.orders.length === 0) return []
+
+    return body.orders.slice(0, 5).map((order) => {
+      const itemsSummary = order.items
+        .map((it) => `${it.quantity}x ${it.productName}${it.variantName ? ` (${it.variantName})` : ''}`)
+        .join(', ')
+      const dateStr = order.createdAt ? order.createdAt.slice(0, 10) : 'recent'
+      const payLabel =
+        order.paymentMethod === 'online'
+          ? `Card/PayHere (${order.paymentStatus})`
+          : `Cash on Delivery (${order.paymentStatus})`
+      const payLink = order.paymentUrl ? ` PayHere link: ${order.paymentUrl}` : ''
+      return `Order ${order.orderNumber} (${dateStr}) — ${itemsSummary || 'Candle.lk items'}, Total ${formatLkr(order.total)}, Payment: ${payLabel}, Order status: ${order.status}, Fulfillment: ${order.fulfillmentStatus}.${payLink}`
+    })
+  } catch (err) {
+    console.warn(
+      '[candle orders] status lookup error:',
+      err instanceof Error ? err.message : err,
+    )
+    return []
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function retrieveCatalogForQuery(
   queryText: string,
 ): Promise<string[]> {
