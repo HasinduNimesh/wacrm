@@ -4,7 +4,7 @@
  */
 
 const FETCH_TIMEOUT_MS = 8_000
-const MAX_PRODUCTS = 12
+const MAX_PRODUCTS = 30
 
 export type CandleCatalogVariant = {
   id: string
@@ -45,6 +45,7 @@ function catalogConfig(): { baseUrl: string; secret: string } | null {
 export function sanitizeCatalogSearch(raw: string): string {
   return raw
     .trim()
+    .replace(/['’]s\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .replace(/[^a-zA-Z0-9\s\-]/g, '')
     .slice(0, 80)
