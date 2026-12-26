@@ -4,7 +4,7 @@
  */
 
 const FETCH_TIMEOUT_MS = 8_000
-const MAX_PRODUCTS = 30
+const MAX_PRODUCTS = 35
 
 export type CandleCatalogVariant = {
   id: string
@@ -57,9 +57,10 @@ function formatPrice(amount: number): string {
 
 export function formatCatalogForPrompt(products: CandleCatalogProduct[]): string[] {
   return products.slice(0, MAX_PRODUCTS).map((product) => {
+    const cleanName = product.name.trim()
     const variants = product.variants
       .map((variant) => {
-        const label = variant.size || variant.name || 'Standard'
+        const label = (variant.size || variant.name || 'Standard').trim()
         const stock = variant.inStock ? `${variant.stockQuantity} in stock` : 'sold out'
         const was =
           variant.compareAtPrice && variant.compareAtPrice > variant.price
@@ -71,7 +72,7 @@ export function formatCatalogForPrompt(products: CandleCatalogProduct[]): string
     const stock = product.inStock ? 'in stock' : 'sold out'
     const from =
       product.fromPrice != null ? ` from ${formatPrice(product.fromPrice)}` : ''
-    return `${product.name}${from} — ${stock}. ${variants}. ${product.url}`
+    return `${cleanName}${from} — ${stock}. ${variants}. ${product.url}`
   })
 }
 
@@ -470,14 +471,14 @@ export function formatCandleCancelReply(result: {
 }
 
 export async function retrieveCatalogWithMedia(
-  queryText: string,
+  _queryText: string,
 ): Promise<{ lines: string[]; products: CandleCatalogProduct[] }> {
   const config = catalogConfig()
   if (!config) return { lines: [], products: [] }
 
-  const search = sanitizeCatalogSearch(queryText)
+  // Fetch the full published catalog (up to 35 items) without a fragile search filter
+  // so typos like "Enngland rose" or "vanila 140" never cause a product to disappear.
   const params = new URLSearchParams({ limit: String(MAX_PRODUCTS) })
-  if (search.length >= 2) params.set('search', search)
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
@@ -587,12 +588,13 @@ export function extractMentionedProductImages(
     const imageUrl = whatsappSafeImageUrl(product.image)
     if (!imageUrl) continue
     seen.add(slug)
+    const cleanName = product.name.trim()
     const pricePart = product.fromPrice != null ? ` — from ${formatLkr(product.fromPrice)}` : ''
     cards.push({
       slug,
-      name: product.name,
+      name: cleanName,
       imageUrl,
-      caption: `*${product.name}*${pricePart}\n${product.url}`,
+      caption: `*${cleanName}*${pricePart}\n${product.url}`,
     })
     if (cards.length >= maxImages) break
   }

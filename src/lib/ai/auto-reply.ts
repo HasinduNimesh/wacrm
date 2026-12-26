@@ -16,6 +16,7 @@ import {
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
+import { detectInappropriateMessage, INAPPROPRIATE_FLAG_REPLY } from './moderation'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import {
@@ -108,6 +109,40 @@ export async function dispatchInboundToAiReply(
     const messages = await buildConversationContext(db, conversationId)
     if (messages.length === 0) return
 
+    // Zero-cost pre-LLM moderation: if the customer's latest message contains
+    // profanity, slurs, or sexually suggestive/inappropriate language, pause the AI
+    // immediately (0 LLM tokens spent), flag the thread, and notify the customer.
+    const latest = latestUserMessage(messages)
+    const mod = detectInappropriateMessage(latest)
+    if (mod.flagged) {
+      const preview = latest.replace(/\s+/g, ' ').trim().slice(0, 100)
+      await db
+        .from('conversations')
+        .update({
+          ai_autoreply_disabled: true,
+          ai_handoff_summary: `🚩 Flagged for inappropriate language (${mod.category}) — AI paused to save cost. Message: “${preview}”`,
+        })
+        .eq('id', conversationId)
+
+      if (config.handoffAgentId) {
+        await db
+          .from('conversations')
+          .update({ assigned_agent_id: config.handoffAgentId })
+          .eq('id', conversationId)
+          .is('assigned_agent_id', null)
+      }
+
+      await engineSendText({
+        accountId,
+        userId: configOwnerUserId,
+        conversationId,
+        contactId,
+        text: INAPPROPRIATE_FLAG_REPLY,
+        aiGenerated: true,
+      })
+      return
+    }
+
     // Account-wide throttle on the shared BYO key. The per-conversation
     // cap bounds one thread; this bounds a burst across many threads (a
     // marketing blast landing 200 replies at once) so we never run the
@@ -136,7 +171,6 @@ export async function dispatchInboundToAiReply(
 
     // Ground the reply in the account's knowledge base, live catalog, and
     // this verified WhatsApp contact's own recent Candle.lk orders.
-    const latest = latestUserMessage(messages)
     const recentCatalogQuery = messages
       .filter((m) => m.role === 'user')
       .slice(-3)

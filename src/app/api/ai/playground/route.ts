@@ -11,6 +11,7 @@ import {
 import { generateReply } from '@/lib/ai/generate'
 import { buildSystemPrompt } from '@/lib/ai/defaults'
 import { latestUserMessage } from '@/lib/ai/query'
+import { detectInappropriateMessage, INAPPROPRIATE_FLAG_REPLY } from '@/lib/ai/moderation'
 import { AiError, type ChatMessage } from '@/lib/ai/types'
 import { getT } from '@/lib/i18n/translate'
 
@@ -81,6 +82,10 @@ export async function POST(request: Request) {
     }
 
     const latest = latestUserMessage(messages)
+    const mod = detectInappropriateMessage(latest)
+    if (mod.flagged) {
+      return NextResponse.json({ reply: INAPPROPRIATE_FLAG_REPLY, handoff: true })
+    }
     const recentCatalogQuery = messages
       .filter((m) => m.role === 'user')
       .slice(-3)
