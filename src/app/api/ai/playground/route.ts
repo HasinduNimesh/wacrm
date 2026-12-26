@@ -111,7 +111,7 @@ export async function POST(request: Request) {
     const reply = orderAction
       ? [
           cleanText,
-          `[Order ready to submit on WhatsApp: ${orderAction.items.length} item(s), ${orderAction.paymentMethod === 'online' ? 'Card / PayHere payment link' : 'Cash on Delivery'} to ${orderAction.city || 'Pickup'}]`,
+          `[Order ready to submit on WhatsApp: ${orderAction.items.length} item(s), ${orderAction.paymentMethod === 'online' ? 'Card / PayHere payment link' : 'Cash on Delivery'} to ${orderAction.city || 'Pickup'}${orderAction.voucherCode ? `, Voucher: ${orderAction.voucherCode}` : ''}]`,
         ]
           .filter(Boolean)
           .join('\n\n')

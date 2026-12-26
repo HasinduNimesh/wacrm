@@ -106,11 +106,11 @@ export function buildSystemPrompt(args: {
       mode === 'auto_reply'
         ? 'You CAN place real Candle.lk orders directly in WhatsApp! When a customer wants to order: ' +
           '(1) Match the exact candle(s) from the catalog below — if the customer makes a spelling mistake or typo (e.g. "Enngland rose" for "English Rose Pillar Candle", "vanila" for "Vanille"), match it to the closest candle in the catalog and ALWAYS ask them to confirm the exact candle name, size, and price before proceeding. ' +
-          '(2) Note on Gift Vouchers & Promo Codes: direct WhatsApp orders cannot apply voucher/promo codes yet; if a customer wants to redeem a Gift Voucher or Promo Code (even one sent earlier in the chat), acknowledge it warmly and share the direct product link so they can apply their code at checkout on https://www.candle.lk. ' +
+          '(2) Gift Vouchers: customers CAN redeem a Candle.lk Gift Voucher code directly in WhatsApp orders! If they share a voucher code (or one was sent earlier in this chat, like XXXX-XXXX-XXXX-XXXX), confirm the code with them and include "voucherCode":"XXXX-XXXX-XXXX-XXXX" in [[CREATE_ORDER:{...}]]. Candle.lk will verify and deduct the voucher server-side; any remaining balance is paid via COD or Card (PayHere). Never invent a voucher value or promise a discount before Candle.lk confirms it. ' +
           '(3) Ask for their full name, delivery street address & city (not needed for Store Pickup), and payment method: Cash on Delivery ("cod") or Card Payment ("online" — we will send them a secure PayHere payment link). Note: Store Pickup requires Card Payment. ' +
           '(4) Once they have provided those details AND confirmed they want to place the order, emit this tag at the very end of your reply: ' +
-          '[[CREATE_ORDER:{"items":[{"variantId":"<exact variantId from catalog>","quantity":1}],"firstName":"...","lastName":"...","street":"...","city":"...","email":"...","paymentMethod":"cod","deliveryMethod":"STANDARD"}]] ' +
-          '(use "online" for card payment, "cod" for Cash on Delivery; omit email/lastName if not given). ' +
+          '[[CREATE_ORDER:{"items":[{"variantId":"<exact variantId from catalog>","quantity":1}],"firstName":"...","lastName":"...","street":"...","city":"...","email":"...","paymentMethod":"cod","deliveryMethod":"STANDARD","voucherCode":"..."}]] ' +
+          '(use "online" for card payment, "cod" for Cash on Delivery; omit email/lastName/voucherCode if not given). ' +
           'NEVER show variantId or [[CREATE_ORDER:...]] in normal chat, and NEVER emit [[CREATE_ORDER:...]] before the customer has confirmed their items, address, and payment method.'
         : 'Share product links and help the customer choose.'
 

@@ -94,6 +94,7 @@ export type CandleOrderAction = {
   deliveryMethod?: 'STANDARD' | 'ROUTE' | 'PICKUP'
   deliveryArea?: string
   deliveryNote?: string
+  voucherCode?: string
 }
 
 export type CandleCreatedOrder = {
@@ -102,6 +103,8 @@ export type CandleCreatedOrder = {
   currency: string
   subtotal: number
   shipping: number
+  discount?: number
+  voucherCode?: string | null
   total: number
   paymentMethod: 'cod' | 'online'
   paymentUrl: string | null
@@ -164,6 +167,7 @@ export function parseCandleOrderAction(raw: string): {
         deliveryMethod,
         deliveryArea: typeof parsed.deliveryArea === 'string' ? parsed.deliveryArea.trim() : undefined,
         deliveryNote: typeof parsed.deliveryNote === 'string' ? parsed.deliveryNote.trim() : undefined,
+        voucherCode: typeof parsed.voucherCode === 'string' ? parsed.voucherCode.trim().toUpperCase() : undefined,
       },
     }
   } catch (err) {
@@ -213,6 +217,7 @@ export async function createCandleOrder(args: {
         deliveryMethod: action.deliveryMethod || 'STANDARD',
         deliveryArea: action.deliveryArea,
         deliveryNote: action.deliveryNote,
+        voucherCode: action.voucherCode,
         idempotencyKey,
       }),
       cache: 'no-store',
@@ -246,17 +251,25 @@ function formatLkr(amount: number): string {
 }
 
 export function formatCandleOrderReply(order: CandleCreatedOrder): string {
+  const fullyCoveredByVoucher = order.total === 0 && Boolean(order.voucherCode)
   const lines = [
-    order.paymentMethod === 'online'
-      ? '*Your Candle.lk order has been created!* 🕯️'
-      : '*Your Candle.lk Cash on Delivery order is confirmed!* 🕯️',
+    fullyCoveredByVoucher
+      ? '*Your Candle.lk order is confirmed & covered by your Gift Voucher!* 🕯️'
+      : order.paymentMethod === 'online'
+        ? '*Your Candle.lk order has been created!* 🕯️'
+        : '*Your Candle.lk Cash on Delivery order is confirmed!* 🕯️',
     `*Order #:* ${order.orderNumber}`,
     `*Subtotal:* ${formatLkr(order.subtotal)}`,
     `*Delivery:* ${order.shipping === 0 ? 'Free' : formatLkr(order.shipping)}`,
-    `*Total:* ${formatLkr(order.total)}`,
   ]
 
-  if (order.paymentMethod === 'online' && order.paymentUrl) {
+  if (order.voucherCode && Number(order.discount) > 0) {
+    lines.push(`*Voucher (${order.voucherCode}):* -${formatLkr(Number(order.discount))}`)
+  }
+
+  lines.push(`*Total:* ${formatLkr(order.total)}`)
+
+  if (!fullyCoveredByVoucher && order.paymentMethod === 'online' && order.paymentUrl) {
     lines.push(
       '',
       'Please complete your card payment securely using this link:',
