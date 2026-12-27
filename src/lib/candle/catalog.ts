@@ -300,6 +300,10 @@ export type CandleOrderStatus = {
   fulfillmentStatus: string
   currency: string
   total: number
+  trackingNumber?: string | null
+  courierProvider?: string | null
+  courierStatus?: string | null
+  trackingUrl?: string | null
   createdAt: string | null
   items: CandleOrderStatusItem[]
   paymentUrl: string | null
@@ -347,6 +351,19 @@ export async function retrieveRecentOrdersForPhone(
           ? `Card/PayHere (${order.paymentStatus})`
           : `Cash on Delivery (${order.paymentStatus})`
       const payLink = order.paymentUrl ? ` PayHere link: ${order.paymentUrl}` : ''
+      const courierParts: string[] = []
+      if (order.courierProvider || order.trackingNumber) {
+        courierParts.push(
+          `Courier: ${order.courierProvider || 'TransExpress'}${order.trackingNumber ? ` (Waybill: ${order.trackingNumber})` : ''}`,
+        )
+      }
+      if (order.courierStatus) {
+        courierParts.push(`Live delivery status: ${order.courierStatus}`)
+      }
+      if (order.trackingUrl) {
+        courierParts.push(`Track: ${order.trackingUrl}`)
+      }
+      const courierText = courierParts.length > 0 ? ` ${courierParts.join(', ')}.` : ''
       const cancellable =
         order.status === 'pending' &&
         order.paymentMethod === 'cod' &&
@@ -354,7 +371,7 @@ export async function retrieveRecentOrdersForPhone(
         order.fulfillmentStatus === 'unfulfilled'
           ? ' [cancellable:yes]'
           : ' [cancellable:no]'
-      return `Order ${order.orderNumber} (${dateStr}) — ${itemsSummary || 'Candle.lk items'}, Total ${formatLkr(order.total)}, Payment: ${payLabel}, Order status: ${order.status}, Fulfillment: ${order.fulfillmentStatus}.${cancellable}${payLink}`
+      return `Order ${order.orderNumber} (${dateStr}) — ${itemsSummary || 'Candle.lk items'}, Total ${formatLkr(order.total)}, Payment: ${payLabel}, Order status: ${order.status}, Fulfillment: ${order.fulfillmentStatus}.${courierText}${cancellable}${payLink}`
     })
   } catch (err) {
     console.warn(
