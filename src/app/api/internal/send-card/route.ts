@@ -93,13 +93,15 @@ export async function POST(request: Request) {
   try {
     const db = supabaseAdmin()
 
-    // Load the active WhatsApp Business configuration (single-store Candle.lk CRM).
-    const { data: waConfig, error: waErr } = await db
-      .from('whatsapp_config')
-      .select('account_id, user_id')
-      .order('updated_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
+    // Load the active WhatsApp Business configuration (pin to CANDLE_ACCOUNT_ID when set).
+    const pinnedAccountId = process.env.CANDLE_ACCOUNT_ID?.trim() || ''
+    let waQuery = db.from('whatsapp_config').select('account_id, user_id')
+    if (pinnedAccountId) {
+      waQuery = waQuery.eq('account_id', pinnedAccountId)
+    } else {
+      waQuery = waQuery.order('updated_at', { ascending: false })
+    }
+    const { data: waConfig, error: waErr } = await waQuery.limit(1).maybeSingle()
 
     if (waErr || !waConfig?.account_id) {
       return json({ error: 'WhatsApp Business account is not connected in waCRM.' }, 503)
@@ -128,17 +130,32 @@ export async function POST(request: Request) {
         .from('contacts')
         .insert({
           account_id: accountId,
+          user_id: configOwnerUserId,
           phone: `+${phone}`,
+          phone_normalized: phone,
           name: recipientName || `+${phone}`,
         })
         .select('id')
         .single()
 
-      if (createContactErr || !createdContact?.id) {
+      if (createContactErr?.code === '23505') {
+        const { data: raced } = await db
+          .from('contacts')
+          .select('id')
+          .eq('account_id', accountId)
+          .or(`phone_normalized.eq.${phone},phone.eq.+${phone}`)
+          .limit(1)
+          .maybeSingle()
+        contactId = raced?.id || null
+      } else if (createContactErr || !createdContact?.id) {
         console.error('[internal/send-card] contact create failed:', createContactErr?.message)
         return json({ error: 'Could not create contact in waCRM.' }, 500)
+      } else {
+        contactId = createdContact.id
       }
-      contactId = createdContact.id
+      if (!contactId) {
+        return json({ error: 'Could not resolve contact in waCRM.' }, 500)
+      }
     }
 
     // Find latest conversation for this contact, or create one.
@@ -157,6 +174,7 @@ export async function POST(request: Request) {
         .from('conversations')
         .insert({
           account_id: accountId,
+          user_id: configOwnerUserId,
           contact_id: contactId,
           status: 'open',
         })

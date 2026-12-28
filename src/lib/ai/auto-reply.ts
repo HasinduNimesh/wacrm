@@ -123,12 +123,14 @@ export async function dispatchInboundToAiReply(
           ai_handoff_summary: `🚩 Flagged for inappropriate language (${mod.category}) — AI paused to save cost. Message: “${preview}”`,
         })
         .eq('id', conversationId)
+        .eq('account_id', accountId)
 
       if (config.handoffAgentId) {
         await db
           .from('conversations')
           .update({ assigned_agent_id: config.handoffAgentId })
           .eq('id', conversationId)
+          .eq('account_id', accountId)
           .is('assigned_agent_id', null)
       }
 
@@ -292,9 +294,16 @@ export async function dispatchInboundToAiReply(
         idempotencyKey,
       })
 
+      if (!orderResult.ok) {
+        console.warn('[ai auto-reply] createCandleOrder failed:', orderResult.error)
+      }
+      const safeOrderError =
+        !orderResult.ok && /stock|voucher|address|city|phone|quantity|unavailable/i.test(orderResult.error)
+          ? orderResult.error
+          : 'Please double-check your items and delivery details, or place your order at https://www.candle.lk'
       outboundText = orderResult.ok
         ? formatCandleOrderReply(orderResult.order)
-        : `Sorry, I couldn't place your order right now: ${orderResult.error}. Please let me know how you'd like to adjust it!`
+        : `Sorry, I couldn't place your order right now. ${safeOrderError}`
     } else if (cancelAction) {
       const cancelResult = await cancelCandleOrder({
         action: cancelAction,

@@ -140,8 +140,9 @@ export function parseCandleOrderAction(raw: string): {
       )
       .map((it) => ({
         variantId: String(it.variantId).trim(),
-        quantity: Math.min(50, Math.floor(Number(it.quantity))),
+        quantity: Math.min(10, Math.floor(Number(it.quantity))),
       }))
+      .slice(0, 5)
 
     if (items.length === 0) return { cleanText, orderAction: null }
 
@@ -188,7 +189,8 @@ export async function createCandleOrder(args: {
 
   const { action, fallbackPhone, fallbackName, fallbackEmail, idempotencyKey } = args
   const firstName = action.firstName || (fallbackName || '').trim() || 'Customer'
-  const phone = action.phone || (fallbackPhone || '').trim()
+  // Always trust the verified WhatsApp contact phone first so a chat cannot place fake COD orders under someone else's number.
+  const phone = (fallbackPhone || '').trim() || action.phone || ''
   const email = action.email || (fallbackEmail || '').trim() || undefined
 
   const controller = new AbortController()

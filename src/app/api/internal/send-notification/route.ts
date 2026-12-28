@@ -79,12 +79,14 @@ export async function POST(request: Request) {
   try {
     const db = supabaseAdmin()
 
-    const { data: waConfig, error: waErr } = await db
-      .from('whatsapp_config')
-      .select('account_id, user_id')
-      .order('updated_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
+    const pinnedAccountId = process.env.CANDLE_ACCOUNT_ID?.trim() || ''
+    let waQuery = db.from('whatsapp_config').select('account_id, user_id')
+    if (pinnedAccountId) {
+      waQuery = waQuery.eq('account_id', pinnedAccountId)
+    } else {
+      waQuery = waQuery.order('updated_at', { ascending: false })
+    }
+    const { data: waConfig, error: waErr } = await waQuery.limit(1).maybeSingle()
 
     if (waErr || !waConfig?.account_id) {
       return json({ error: 'WhatsApp Business account is not connected in waCRM.' }, 503)
@@ -113,16 +115,31 @@ export async function POST(request: Request) {
         .from('contacts')
         .insert({
           account_id: accountId,
+          user_id: configOwnerUserId,
           phone: `+${phone}`,
+          phone_normalized: phone,
           name: recipientName || `+${phone}`,
         })
         .select('id')
         .single()
 
-      if (createContactErr || !createdContact?.id) {
+      if (createContactErr?.code === '23505') {
+        const { data: raced } = await db
+          .from('contacts')
+          .select('id')
+          .eq('account_id', accountId)
+          .or(`phone_normalized.eq.${phone},phone.eq.+${phone}`)
+          .limit(1)
+          .maybeSingle()
+        contactId = raced?.id || null
+      } else if (createContactErr || !createdContact?.id) {
         return json({ error: 'Could not create contact in waCRM.' }, 500)
+      } else {
+        contactId = createdContact.id
       }
-      contactId = createdContact.id
+      if (!contactId) {
+        return json({ error: 'Could not resolve contact in waCRM.' }, 500)
+      }
     }
 
     // Find or create conversation
@@ -141,6 +158,7 @@ export async function POST(request: Request) {
         .from('conversations')
         .insert({
           account_id: accountId,
+          user_id: configOwnerUserId,
           contact_id: contactId,
           status: 'open',
         })
@@ -155,9 +173,10 @@ export async function POST(request: Request) {
 
     // 1. Try Meta Template first when requested (works outside the 24h customer window)
     if (templateName) {
+      let tplRes: { messageId: string } | null = null
       try {
         const creds = await loadAccountMetaCredentials(db, accountId)
-        const tplRes = await sendTemplateMessage({
+        tplRes = await sendTemplateMessage({
           phoneNumberId: creds.phoneNumberId,
           accessToken: creds.accessToken,
           to: phone,
@@ -166,21 +185,37 @@ export async function POST(request: Request) {
           language,
           params: templateParams,
         })
+      } catch (tplErr) {
+        console.warn(
+          '[internal/send-notification] template send failed, falling back to text:',
+          tplErr instanceof Error ? tplErr.message : tplErr,
+        )
+        if (!text) {
+          throw tplErr
+        }
+      }
+
+      if (tplRes) {
         const summary = text || `[Template: ${templateName}]`
-        await persistBotMessage(db, {
-          accountId,
-          conversationId,
-          row: {
-            sender_type: 'agent',
-            sender_id: configOwnerUserId,
-            content: summary,
-            message_type: 'template',
-            whatsapp_message_id: tplRes.messageId,
-            status: 'sent',
-            ai_generated: false,
-          },
-          lastMessageText: summary.slice(0, 120),
-        })
+        // Log to DB outside the template try/catch so a DB hiccup can never trigger a duplicate WhatsApp send.
+        try {
+          await persistBotMessage(db, {
+            accountId,
+            conversationId,
+            row: {
+              sender_type: 'agent',
+              sender_id: configOwnerUserId,
+              content_text: summary,
+              content_type: 'template',
+              message_id: tplRes.messageId,
+              status: 'sent',
+              ai_generated: false,
+            },
+            lastMessageText: summary.slice(0, 120),
+          })
+        } catch (dbErr) {
+          console.error('[internal/send-notification] failed to persist sent template row:', dbErr)
+        }
         return json(
           {
             success: true,
@@ -191,14 +226,6 @@ export async function POST(request: Request) {
           },
           200,
         )
-      } catch (tplErr) {
-        console.warn(
-          '[internal/send-notification] template send failed, falling back to text:',
-          tplErr instanceof Error ? tplErr.message : tplErr,
-        )
-        if (!text) {
-          throw tplErr
-        }
       }
     }
 
