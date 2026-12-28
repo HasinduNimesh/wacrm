@@ -50,6 +50,11 @@ function SignupPageInner() {
     e.preventDefault();
     setError(null);
 
+    if (!inviteToken) {
+      setError("Registration is invite-only. Please sign in or use an invitation link.");
+      return;
+    }
+
     if (password !== confirmPassword) {
       setError(t("passwordsMismatch"));
       return;
