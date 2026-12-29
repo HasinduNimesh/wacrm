@@ -132,7 +132,6 @@ export async function POST(request: Request) {
           account_id: accountId,
           user_id: configOwnerUserId,
           phone: `+${phone}`,
-          phone_normalized: phone,
           name: recipientName || `+${phone}`,
         })
         .select('id')
